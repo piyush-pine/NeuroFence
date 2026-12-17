@@ -26,7 +26,7 @@ NeuroFence is built strictly for **offline, local execution**:
 
 ## Getting Started
 
-> **Note:** NeuroFence is currently in its initial foundation stage. Scanning and backdoor detection modules are not yet implemented.
+> **Note:** NeuroFence is currently in active development. The secure local model sandbox is implemented; activation hooks, backdoor detection algorithms, and the desktop UI are planned for upcoming milestones.
 
 Install dependencies in a local virtual environment:
 
@@ -40,9 +40,62 @@ Run the application entry point:
 python3 main.py
 ```
 
-Run tests:
+## Secure Local Model Sandbox
+
+The `sandbox/` package provides validated, offline-only local model loading:
+
+- `sandbox/exceptions.py` — Structured exceptions (`InvalidModelDirectoryError`, `MissingModelFilesError`, `ModelValidationError`, `ModelSizeLimitExceededError`, `ModelLoadingError`).
+- `sandbox/validator.py` — `ModelValidator` checks directory existence, `config.json` integrity, supported weight formats, suspicious/executable files, symlinks, and configurable size limits before loading.
+- `sandbox/model_loader.py` — `LocalModelLoader` and `load_local_model()` load validated models and tokenizers using HuggingFace `transformers` and PyTorch (`LoadedModelBundle`).
+
+### Supported Local Model Formats
+
+- **Preferred:** `.safetensors` (prioritized when present for safer tensor deserialization).
+- **Secondary fallback:** `.bin`, `.pt`, `.pth` (used only when `.safetensors` files are absent, with a validation warning).
+- **Rejected:** Unsupported weight formats (`.gguf`, `.onnx`, `.ckpt`, `.h5`, `.pb`, `.tflite`, `.mlmodel`) and suspicious/executable files (`.py`, `.pyc`, `.pkl`, `.pickle`, `.so`, `.dll`, `.sh`, `.exe`, etc.).
+
+### Security Restrictions
+
+- **Offline-only:** `local_files_only=True` is enforced and remote URLs (`http://`, `https://`, `hf://`, etc.) are rejected.
+- **No remote code execution:** `trust_remote_code=False` is enforced and `.py` files inside model directories are rejected.
+- **Size limits:** Model directories exceeding `Settings.max_model_size_bytes` (default: 10 GiB) are blocked before loading.
+- **Important limitation:** Application-level validation in `sandbox/` is **not** equivalent to OS-level sandbox isolation (such as containers, VMs, or seccomp).
+
+### Configuring a Local Model Directory
+
+Configure the local model storage directory and size limit via `config.settings.Settings`:
+
+```python
+from pathlib import Path
+from config.settings import Settings
+from sandbox import ModelLoadConfig, LocalModelLoader
+
+settings = Settings(
+    model_storage_dir=Path("/path/to/local/models"),
+    max_model_size_bytes=5 * 1024 * 1024 * 1024,  # 5 GiB
+    offline_only=True,
+)
+loader = LocalModelLoader(ModelLoadConfig.from_settings(settings))
+bundle = loader.load(settings.model_storage_dir / "my-local-model")
+```
+
+## Running Tests
+
+Run all unit tests (including sandbox validator and loader tests):
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Or with `pytest` (if installed):
 
 ```bash
 pytest
+```
+
+Run only the sandbox tests:
+
+```bash
+python3 -m unittest tests.test_model_validator tests.test_model_loader -v
 ```
 
