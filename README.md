@@ -137,7 +137,40 @@ with ActivationTracker.from_bundle(bundle) as tracker:
 
 ### Current Limitations
 
-- **Telemetry only:** Activation summaries (mean, std, min, max, L2 norm) do not by themselves prove weight poisoning or a backdoor exists; downstream forensic analysis (`analysis/`) is not yet implemented.
+- **Telemetry only:** Activation summaries (mean, std, min, max, L2 norm) do not by themselves prove weight poisoning or a backdoor exists; downstream anomaly/backdoor detection is not yet implemented.
 - **Summary-first storage:** Full activation tensors are not retained by default to conserve CPU/GPU memory.
 - **Layer output formats:** Non-tensor outputs that do not contain a nested tensor are skipped and counted via `get_unsupported_output_counts()`.
+
+## Model Inspection & Metadata Extraction (`analysis/`)
+
+`analysis/model_inspector.py` (`ModelInspector`, `inspect_model()`) and `analysis/metadata.py` (`ModelMetadata`) inspect a loaded PyTorch model or `LoadedModelBundle` before hook registration and forensic analysis.
+
+### Capabilities & Supported Metadata Fields
+
+- **Model & architecture:** `model_name` (directory basename only—full host paths are not exposed), `architecture`, `device` (`cpu`, `cuda:0`, or `unknown`).
+- **Parameter counts:** `total_parameters`, `trainable_parameters`, and `non_trainable_parameters`.
+- **Layer discovery:** `detected_layers` (compatible with `ActivationTracker.register_hooks()`), `num_detected_layers`, `embedding_layers`, and `output_layers`.
+- **Configuration & loading details:** `hidden_size`, `num_config_layers`, `vocab_size`, `weight_formats`, `loading_config`, and `warnings` for unavailable fields.
+- **JSON-serializable output:** `ModelMetadata.to_dict()` and `ModelMetadata.to_json()`.
+
+### Example Usage
+
+```python
+from analysis import ModelInspector
+from sandbox import load_local_model
+
+bundle = load_local_model("/path/to/local/model")
+inspector = ModelInspector(bundle)
+metadata = inspector.extract_metadata()
+print(metadata.to_json())
+
+# Integrate directly with ActivationTracker
+tracker = inspector.create_activation_tracker(selected_layers=metadata.detected_layers[:2])
+```
+
+### Inspection Limitations
+
+- Architecture-specific config keys outside common HuggingFace conventions (`hidden_size`/`n_embd`/`d_model`/`dim`, `num_hidden_layers`/`n_layer`/`num_layers`) may report `None` with a warning.
+- Custom or heavily non-standard layer names may require explicit `selected_layers` selection.
+- Real PyTorch model inspection has not yet been executed in this environment because `torch` is not installed in the system Python runtime.
 
