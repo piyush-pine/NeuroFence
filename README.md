@@ -81,7 +81,7 @@ bundle = loader.load(settings.model_storage_dir / "my-local-model")
 
 ## Running Tests
 
-Run all unit tests (including sandbox validator and loader tests):
+Run all unit tests (including sandbox and activation tracking tests):
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -98,4 +98,46 @@ Run only the sandbox tests:
 ```bash
 python3 -m unittest tests.test_model_validator tests.test_model_loader -v
 ```
+
+Run only the activation tracking tests:
+
+```bash
+python3 -m unittest tests.test_activation_tracker tests.test_activation_utils -v
+```
+
+## PyTorch Activation Tracking (`hooks/`)
+
+### What PyTorch Forward Hooks Are
+
+PyTorch forward hooks (`module.register_forward_hook(...)`) are callbacks attached to individual `nn.Module` layers. Whenever the model executes a forward pass, PyTorch invokes each registered hook with the layer's inputs and outputs—without modifying model weights or altering layer definitions.
+
+### How NeuroFence Captures Internal Layer Outputs
+
+- `hooks/activation_tracker.py` (`ActivationTracker`) inspects `model.named_modules()` to identify eligible Transformer and neural layers (blocks, attention, MLP, normalization, and linear layers), prevents duplicate hook registration, and records per-layer summaries during inference.
+- `hooks/activation_utils.py` extracts the primary activation tensor from tensor, tuple, list, or dictionary layer outputs, detaches tensors from the computation graph (`detach()`), moves them to CPU (`cpu()`) to avoid retaining GPU memory, and computes JSON-serializable summary statistics (`shape`, `numel`, `mean`, `std`, `min`, `max`, `l2_norm`).
+
+### Usage Example
+
+```python
+import torch
+from hooks import ActivationTracker
+from sandbox import load_local_model
+
+bundle = load_local_model("/path/to/local/model")
+
+with ActivationTracker.from_bundle(bundle) as tracker:
+    tracker.register_hooks()  # Or pass specific layer names
+    inputs = bundle.tokenizer("Hello world", return_tensors="pt")
+    with torch.no_grad():
+        _ = bundle.model(**inputs)
+    summaries = tracker.get_activations()
+
+# Hooks are automatically removed on context exit (or call tracker.remove_hooks())
+```
+
+### Current Limitations
+
+- **Telemetry only:** Activation summaries (mean, std, min, max, L2 norm) do not by themselves prove weight poisoning or a backdoor exists; downstream forensic analysis (`analysis/`) is not yet implemented.
+- **Summary-first storage:** Full activation tensors are not retained by default to conserve CPU/GPU memory.
+- **Layer output formats:** Non-tensor outputs that do not contain a nested tensor are skipped and counted via `get_unsupported_output_counts()`.
 
